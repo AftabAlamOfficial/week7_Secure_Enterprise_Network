@@ -1,0 +1,545 @@
+
+########## HQ-R1 ##########
+!
+service timestamps debug datetime msec
+service timestamps log datetime msec
+service password-encryption
+no service pad
+!
+hostname HQ-R1
+!
+security passwords min-length 8
+logging buffered 16384 informational
+enable secret Enable@12345
+!
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+!
+clock timezone PKT 5
+no ip source-route
+no ip bootp server
+no ip domain lookup
+ip domain name itsimplera.local
+ip cef
+no cdp run
+login block-for 60 attempts 3 within 30
+username admin privilege 15 secret Admin@12345
+!
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+!
+ip access-list standard VTY-ACL
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit 203.0.113.0 0.0.0.3
+ permit 198.51.100.0 0.0.0.3
+ deny any log
+!
+!
+crypto isakmp policy 10
+ encr aes 256
+ hash sha
+ authentication pre-share
+ group 5
+ lifetime 3600
+crypto isakmp key VpnKey@12345 address 198.51.100.2
+!
+crypto ipsec transform-set TSET esp-aes 256 esp-sha-hmac
+!
+ip access-list extended VPN-TRAFFIC
+ permit ip 192.168.10.0 0.0.0.255 192.168.20.0 0.0.0.255
+ permit ip 192.168.50.0 0.0.0.255 192.168.20.0 0.0.0.255
+!
+crypto map VPNMAP 10 ipsec-isakmp
+ set peer 198.51.100.2
+ set transform-set TSET
+ match address VPN-TRAFFIC
+!
+zone security INSIDE
+zone security SERVERS
+zone security OUTSIDE
+!
+class-map type inspect match-any CM-LAN-PROTOCOLS
+ match protocol tcp
+ match protocol udp
+ match protocol icmp
+!
+policy-map type inspect PM-LAN-OUT
+ class type inspect CM-LAN-PROTOCOLS
+  inspect
+ class class-default
+  drop log
+!
+ip access-list extended ACL-VPN-TO-LAN
+ permit ip 192.168.20.0 0.0.0.255 192.168.10.0 0.0.0.255
+!
+class-map type inspect match-all CM-VPN-TO-LAN
+ match access-group name ACL-VPN-TO-LAN
+!
+policy-map type inspect PM-VPN-TO-LAN
+ class type inspect CM-VPN-TO-LAN
+  inspect
+ class class-default
+  drop log
+!
+ip access-list extended ACL-VPN-TO-SRV
+ permit ip 192.168.20.0 0.0.0.255 192.168.50.0 0.0.0.255
+!
+class-map type inspect match-all CM-VPN-TO-SRV
+ match access-group name ACL-VPN-TO-SRV
+!
+policy-map type inspect PM-VPN-TO-SRV
+ class type inspect CM-VPN-TO-SRV
+  inspect
+ class class-default
+  drop log
+!
+zone-pair security IN-OUT source INSIDE destination OUTSIDE
+ service-policy type inspect PM-LAN-OUT
+!
+zone-pair security IN-SRV source INSIDE destination SERVERS
+ service-policy type inspect PM-LAN-OUT
+!
+zone-pair security SRV-OUT source SERVERS destination OUTSIDE
+ service-policy type inspect PM-LAN-OUT
+!
+zone-pair security OUT-IN source OUTSIDE destination INSIDE
+ service-policy type inspect PM-VPN-TO-LAN
+!
+zone-pair security OUT-SRV source OUTSIDE destination SERVERS
+ service-policy type inspect PM-VPN-TO-SRV
+!
+interface FastEthernet0/0
+ description WAN to ISP
+ ip address 203.0.113.1 255.255.255.252
+ ip ospf message-digest-key 1 md5 OspfK3y!
+ ip ospf authentication message-digest
+ zone-member security OUTSIDE
+ crypto map VPNMAP
+ no ip proxy-arp
+ duplex full
+ no shutdown
+!
+interface FastEthernet0/1
+ description HQ LAN
+ ip address 192.168.10.1 255.255.255.0
+ zone-member security INSIDE
+ duplex full
+ no shutdown
+!
+interface FastEthernet1/0
+ description HQ Server zone
+ ip address 192.168.50.1 255.255.255.0
+ zone-member security SERVERS
+ duplex full
+ no shutdown
+!
+interface FastEthernet2/0
+ description UNUSED
+ no ip address
+ shutdown
+!
+interface Loopback99
+ description TEST network (filtered at branch)
+ ip address 192.168.99.1 255.255.255.0
+ ip ospf network point-to-point
+!
+router ospf 1
+ router-id 1.1.1.1
+ log-adjacency-changes
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface FastEthernet0/0
+ network 203.0.113.0 0.0.0.3 area 0
+ network 192.168.10.0 0.0.0.255 area 0
+ network 192.168.50.0 0.0.0.255 area 0
+ network 192.168.99.0 0.0.0.255 area 0
+!
+!
+logging trap informational
+logging source-interface FastEthernet0/1
+logging host 192.168.50.10
+!
+ntp authentication-key 1 md5 NtpKey@123
+ntp authenticate
+ntp trusted-key 1
+ntp source FastEthernet0/1
+ntp server 192.168.50.10 key 1
+!
+snmp-server view ALL iso included
+snmp-server group NMS v3 priv read ALL
+snmp-server host 192.168.50.10 version 3 priv snmpadmin
+snmp-server enable traps
+!
+!
+no ip http server
+no ip http secure-server
+!
+banner motd #
+*** IT-SIMPLERA: Authorized access only. All activity is logged. ***
+#
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication default
+line aux 0
+ no exec
+ transport input none
+line vty 0 4
+ access-class VTY-ACL in
+ exec-timeout 5 0
+ login authentication default
+ transport input ssh
+!
+ip ssh source-interface FastEthernet0/1
+!
+end
+
+########## ISP ##########
+!
+service timestamps debug datetime msec
+service timestamps log datetime msec
+service password-encryption
+no service pad
+!
+hostname ISP
+!
+security passwords min-length 8
+logging buffered 16384 informational
+enable secret Enable@12345
+!
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+!
+clock timezone PKT 5
+no ip source-route
+no ip bootp server
+no ip domain lookup
+ip domain name itsimplera.local
+ip cef
+no cdp run
+login block-for 60 attempts 3 within 30
+username admin privilege 15 secret Admin@12345
+!
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+!
+ip access-list standard VTY-ACL
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit 203.0.113.0 0.0.0.3
+ permit 198.51.100.0 0.0.0.3
+ deny any log
+!
+interface FastEthernet0/0
+ description to HQ-R1
+ ip address 203.0.113.2 255.255.255.252
+ ip ospf message-digest-key 1 md5 OspfK3y!
+ ip ospf authentication message-digest
+ duplex full
+ no shutdown
+!
+interface FastEthernet0/1
+ description to BR-R2
+ ip address 198.51.100.1 255.255.255.252
+ ip ospf message-digest-key 1 md5 OspfK3y!
+ ip ospf authentication message-digest
+ duplex full
+ no shutdown
+!
+interface FastEthernet1/0
+ description UNUSED
+ no ip address
+ shutdown
+!
+router ospf 1
+ router-id 2.2.2.2
+ log-adjacency-changes
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface FastEthernet0/0
+ no passive-interface FastEthernet0/1
+ network 203.0.113.0 0.0.0.3 area 0
+ network 198.51.100.0 0.0.0.3 area 0
+!
+!
+no ip http server
+no ip http secure-server
+!
+banner motd #
+*** IT-SIMPLERA: Authorized access only. All activity is logged. ***
+#
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication default
+line aux 0
+ no exec
+ transport input none
+line vty 0 4
+ access-class VTY-ACL in
+ exec-timeout 5 0
+ login authentication default
+ transport input ssh
+!
+end
+
+########## BR-R2 ##########
+!
+service timestamps debug datetime msec
+service timestamps log datetime msec
+service password-encryption
+no service pad
+!
+hostname BR-R2
+!
+security passwords min-length 8
+logging buffered 16384 informational
+enable secret Enable@12345
+!
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+!
+clock timezone PKT 5
+no ip source-route
+no ip bootp server
+no ip domain lookup
+ip domain name itsimplera.local
+ip cef
+no cdp run
+login block-for 60 attempts 3 within 30
+username admin privilege 15 secret Admin@12345
+!
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+!
+ip access-list standard VTY-ACL
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit 203.0.113.0 0.0.0.3
+ permit 198.51.100.0 0.0.0.3
+ deny any log
+!
+!
+crypto isakmp policy 10
+ encr aes 256
+ hash sha
+ authentication pre-share
+ group 5
+ lifetime 3600
+crypto isakmp key VpnKey@12345 address 203.0.113.1
+!
+crypto ipsec transform-set TSET esp-aes 256 esp-sha-hmac
+!
+ip access-list extended VPN-TRAFFIC
+ permit ip 192.168.20.0 0.0.0.255 192.168.10.0 0.0.0.255
+ permit ip 192.168.20.0 0.0.0.255 192.168.50.0 0.0.0.255
+!
+crypto map VPNMAP 10 ipsec-isakmp
+ set peer 203.0.113.1
+ set transform-set TSET
+ match address VPN-TRAFFIC
+!
+zone security INSIDE
+zone security OUTSIDE
+!
+class-map type inspect match-any CM-LAN-PROTOCOLS
+ match protocol tcp
+ match protocol udp
+ match protocol icmp
+!
+policy-map type inspect PM-LAN-OUT
+ class type inspect CM-LAN-PROTOCOLS
+  inspect
+ class class-default
+  drop log
+!
+ip access-list extended ACL-VPN-TO-BRANCH
+ permit ip 192.168.10.0 0.0.0.255 192.168.20.0 0.0.0.255
+ permit ip 192.168.50.0 0.0.0.255 192.168.20.0 0.0.0.255
+!
+class-map type inspect match-all CM-VPN-TO-BRANCH
+ match access-group name ACL-VPN-TO-BRANCH
+!
+policy-map type inspect PM-VPN-TO-BRANCH
+ class type inspect CM-VPN-TO-BRANCH
+  inspect
+ class class-default
+  drop log
+!
+zone-pair security IN-OUT source INSIDE destination OUTSIDE
+ service-policy type inspect PM-LAN-OUT
+!
+zone-pair security OUT-IN source OUTSIDE destination INSIDE
+ service-policy type inspect PM-VPN-TO-BRANCH
+!
+interface FastEthernet0/0
+ description WAN to ISP
+ ip address 198.51.100.2 255.255.255.252
+ ip ospf message-digest-key 1 md5 OspfK3y!
+ ip ospf authentication message-digest
+ zone-member security OUTSIDE
+ crypto map VPNMAP
+ no ip proxy-arp
+ duplex full
+ no shutdown
+!
+interface FastEthernet0/1
+ description Branch LAN
+ ip address 192.168.20.1 255.255.255.0
+ zone-member security INSIDE
+ duplex full
+ no shutdown
+!
+interface FastEthernet1/0
+ description UNUSED
+ no ip address
+ shutdown
+!
+ip prefix-list BLOCK-TEST seq 5 deny 192.168.99.0/24
+ip prefix-list BLOCK-TEST seq 10 permit 0.0.0.0/0 le 32
+!
+router ospf 1
+ router-id 3.3.3.3
+ log-adjacency-changes
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface FastEthernet0/0
+ network 198.51.100.0 0.0.0.3 area 0
+ network 192.168.20.0 0.0.0.255 area 0
+ distribute-list prefix BLOCK-TEST in
+!
+!
+logging trap informational
+logging source-interface FastEthernet0/1
+logging host 192.168.50.10
+!
+ntp authentication-key 1 md5 NtpKey@123
+ntp authenticate
+ntp trusted-key 1
+ntp source FastEthernet0/1
+ntp server 192.168.50.10 key 1
+!
+snmp-server view ALL iso included
+snmp-server group NMS v3 priv read ALL
+snmp-server host 192.168.50.10 version 3 priv snmpadmin
+snmp-server enable traps
+!
+!
+no ip http server
+no ip http secure-server
+!
+banner motd #
+*** IT-SIMPLERA: Authorized access only. All activity is logged. ***
+#
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication default
+line aux 0
+ no exec
+ transport input none
+line vty 0 4
+ access-class VTY-ACL in
+ exec-timeout 5 0
+ login authentication default
+ transport input ssh
+!
+ip ssh source-interface FastEthernet0/1
+!
+end
+
+########## MGMT-SRV ##########
+!
+service timestamps debug datetime msec
+service timestamps log datetime msec
+service password-encryption
+no service pad
+!
+hostname MGMT-SRV
+!
+security passwords min-length 8
+logging buffered 16384 informational
+enable secret Enable@12345
+!
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+!
+clock timezone PKT 5
+no ip source-route
+no ip bootp server
+no ip domain lookup
+ip domain name itsimplera.local
+ip cef
+no cdp run
+login block-for 60 attempts 3 within 30
+username admin privilege 15 secret Admin@12345
+!
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+!
+ip access-list standard VTY-ACL
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit 203.0.113.0 0.0.0.3
+ permit 198.51.100.0 0.0.0.3
+ deny any log
+!
+interface FastEthernet0/0
+ description NTP/Syslog/SNMP server
+ ip address 192.168.50.10 255.255.255.0
+ duplex full
+ no shutdown
+!
+interface FastEthernet0/1
+ description UNUSED
+ no ip address
+ shutdown
+!
+no ip routing
+ip default-gateway 192.168.50.1
+!
+ntp authentication-key 1 md5 NtpKey@123
+ntp authenticate
+ntp trusted-key 1
+ntp master 3
+!
+!
+no ip http server
+no ip http secure-server
+!
+banner motd #
+*** IT-SIMPLERA: Authorized access only. All activity is logged. ***
+#
+!
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+ login authentication default
+line aux 0
+ no exec
+ transport input none
+line vty 0 4
+ access-class VTY-ACL in
+ exec-timeout 5 0
+ login authentication default
+ transport input ssh
+!
+ip ssh source-interface FastEthernet0/0
+!
+end
